@@ -920,6 +920,7 @@ public:
     Number mode_number() const override { return Number::CIRCLE; }
 
     bool init(bool ignore_checks) override;
+    void exit() override;
     void run() override;
 
     bool requires_position() const override { return true; }
@@ -939,6 +940,12 @@ private:
 
     // Circle
     bool speed_changing = false;     // true when the roll stick is being held to facilitate stopping at 0 rate
+
+#if HAL_MOUNT_ENABLED
+    bool init_mount_roi();
+    bool calc_circle_from_mount(Vector3p &center_ned_m, float &radius_m) const;
+    bool mount_roi_engaged;          // true if this mode set the mount ROI or POI lock and must clear it on exit
+#endif
 };
 
 

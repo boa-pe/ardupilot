@@ -22,17 +22,10 @@ bool ModeCircle::init(bool ignore_checks)
     copter.circle_nav->init();
 
 #if HAL_MOUNT_ENABLED
-    // Check if the CIRCLE_OPTIONS parameter have roi_at_center
-    if (copter.circle_nav->roi_at_center()) {
-        const Vector3p &pos_ned_m { copter.circle_nav->get_center_NED_m() };
-        Location circle_center;
-        if (!AP::ahrs().get_location_from_origin_offset_NED(circle_center, pos_ned_m)) {
-            return false;
-        }
-        // point at the ground:
-        circle_center.set_alt_m(0, Location::AltFrame::ABOVE_TERRAIN);
-        AP_Mount *s = AP_Mount::get_singleton();
-        s->set_roi_target(circle_center);
+    mount_roi_engaged = false;
+    // optionally size the circle from the mount's view and lock the mount onto its center
+    if (copter.circle_nav->roi_at_center() && !init_mount_roi()) {
+        return false;
     }
 #endif
 
@@ -129,6 +122,108 @@ void ModeCircle::run()
     // call attitude controller with auto yaw
     attitude_control->input_thrust_vector_heading(pos_control->get_thrust_vector(), auto_yaw.get_heading());
 }
+
+void ModeCircle::exit()
+{
+#if HAL_MOUNT_ENABLED
+    if (!mount_roi_engaged) {
+        return;
+    }
+    mount_roi_engaged = false;
+    AP_Mount *mount = AP::mount();
+    if (mount == nullptr) {
+        return;
+    }
+#if AP_MOUNT_POI_LOCK_ENABLED
+    mount->clear_poi_lock();
+#else
+    mount->clear_roi_target();
+#endif
+#endif  // HAL_MOUNT_ENABLED
+}
+
+#if HAL_MOUNT_ENABLED
+// calculate the circle center and radius from the point on the ground the primary mount is looking at
+// returns false if the mount's line of sight does not give a usable circle
+bool ModeCircle::calc_circle_from_mount(Vector3p &center_ned_m, float &radius_m) const
+{
+    AP_Mount *mount = AP::mount();
+    float roll_deg, pitch_deg, yaw_bf_deg;
+    if (mount == nullptr || !mount->get_attitude_euler(mount->get_primary_instance(), roll_deg, pitch_deg, yaw_bf_deg)) {
+        return false;
+    }
+
+    // the mount must be looking down for its line of sight to reach the ground
+    if (!is_negative(pitch_deg)) {
+        return false;
+    }
+
+    // height above ground, from terrain data if available, otherwise above home
+    float height_m;
+    if (!copter.current_loc.get_alt_m(Location::AltFrame::ABOVE_TERRAIN, height_m) &&
+        !copter.current_loc.get_alt_m(Location::AltFrame::ABOVE_HOME, height_m)) {
+        return false;
+    }
+    if (!is_positive(height_m)) {
+        return false;
+    }
+
+    radius_m = height_m / tanf(radians(-pitch_deg));
+
+    // center is the radius away from the stopping point along the mount's earth-frame heading
+    const float bearing_rad = AP::ahrs().get_yaw_rad() + radians(yaw_bf_deg);
+    center_ned_m = pos_control->get_pos_desired_NED_m();
+    center_ned_m.x += radius_m * cosf(bearing_rad);
+    center_ned_m.y += radius_m * sinf(bearing_rad);
+    return true;
+}
+
+// initialise circle from the mount's view and lock the mount onto the circle center
+// returns false, refusing the mode, if the circle from the mount's view is larger than CIRCLE_RADIUS_M
+// falls back to CIRCLE_RADIUS_M with the mount pointed at the circle center if the mount's view is unusable
+bool ModeCircle::init_mount_roi()
+{
+    AP_Mount *mount = AP::mount();
+    if (mount == nullptr) {
+        return true;
+    }
+
+    Vector3p center_ned_m;
+    float radius_m;
+    if (calc_circle_from_mount(center_ned_m, radius_m)) {
+        // radius target holds CIRCLE_RADIUS_M as loaded by circle_nav->init()
+        const float radius_max_m = MIN(copter.circle_nav->get_radius_target_m(), AC_CIRCLE_RADIUS_MAX_M);
+        if (radius_m > radius_max_m) {
+            GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "Circle: mount radius %.1fm exceeds %.1fm", radius_m, radius_max_m);
+            return false;
+        }
+        copter.circle_nav->set_radius_m(radius_m);
+        copter.circle_nav->init_NED_m(center_ned_m, false, copter.circle_nav->get_rate_degs());
+        GCS_SEND_TEXT(MAV_SEVERITY_INFO, "Circle: radius %.1fm from mount", radius_m);
+#if AP_MOUNT_POI_LOCK_ENABLED
+        // discard any stored ROI the mount is not pointing at so the lock is taken on the current view
+        if (mount->get_mode() != AP_Mount::Mode::GPS_POINT) {
+            mount->clear_roi_target();
+        }
+        mount->set_poi_lock();
+        mount_roi_engaged = true;
+        return true;
+#endif
+    } else {
+        GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "Circle: mount view unusable, using CIRCLE_RADIUS_M");
+    }
+
+    // point the mount at the circle center on the ground
+    Location circle_center;
+    if (!AP::ahrs().get_location_from_origin_offset_NED(circle_center, copter.circle_nav->get_center_NED_m())) {
+        return false;
+    }
+    circle_center.set_alt_m(0, Location::AltFrame::ABOVE_TERRAIN);
+    mount->set_roi_target(circle_center);
+    mount_roi_engaged = true;
+    return true;
+}
+#endif  // HAL_MOUNT_ENABLED
 
 float ModeCircle::wp_distance_m() const
 {

@@ -5,6 +5,8 @@
 #include <AP_Math/AP_Math.h>
 #include <AC_AttitudeControl/AC_PosControl.h>      // Position control library
 
+#define AC_CIRCLE_RADIUS_MAX_M       2000.0     // Maximum allowed circle radius in meters (2000 m = 2 km).
+
 class AC_Circle
 {
 public:
@@ -199,7 +201,7 @@ private:
         MANUAL_CONTROL           = 1U << 0, // Enables pilot stick input to adjust circle radius and turn rate.
         FACE_DIRECTION_OF_TRAVEL = 1U << 1, // Yaw aligns with direction of travel (tangent to circle path).
         INIT_AT_CENTER           = 1U << 2, // Initializes circle with center at current position (instead of radius ahead).
-        ROI_AT_CENTER            = 1U << 3, // Sets camera mount ROI to circle center during circle mode.
+        ROI_AT_CENTER            = 1U << 3, // Circle radius and center from camera mount view, mount POI locked on center during circle mode.
     };
 
     // parameters

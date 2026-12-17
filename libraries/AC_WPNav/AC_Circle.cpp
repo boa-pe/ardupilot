@@ -11,7 +11,6 @@ extern const AP_HAL::HAL& hal;
 #define AC_CIRCLE_RADIUS_M_DEFAULT   10.0f      // Default circle radius in meters
 #define AC_CIRCLE_RATE_DEFAULT       20.0f      // Default circle turn rate in degrees per second. Positive = clockwise, negative = counter-clockwise.
 #define AC_CIRCLE_ANGULAR_ACCEL_MIN  2.0f       // Minimum angular acceleration in deg/s² (used to avoid sluggish yaw transitions).
-#define AC_CIRCLE_RADIUS_MAX_M       2000.0     // Maximum allowed circle radius in meters (2000 m = 2 km).
 
 const AP_Param::GroupInfo AC_Circle::var_info[] = {
     // 0 was RADIUS (cm)
@@ -28,7 +27,7 @@ const AP_Param::GroupInfo AC_Circle::var_info[] = {
     // @Param: OPTIONS
     // @DisplayName: Circle options
     // @Description: Circle behaviour options
-    // @Bitmask: 0:RC pitch and roll control radius and rate, 1:Face direction of travel, 2:Start at center rather than on perimeter, 3:Make Mount ROI the center of the circle
+    // @Bitmask: 0:RC pitch and roll control radius and rate, 1:Face direction of travel, 2:Start at center rather than on perimeter, 3:Circle radius and center from Mount view, Mount POI locked on center
     // @User: Standard
     AP_GROUPINFO("OPTIONS", 2, AC_Circle, _options, 1),
 

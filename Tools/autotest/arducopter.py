@@ -10975,6 +10975,65 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
         self.wait_disarmed()
         self.assert_at_home()
 
+    def CircleMountPOI(self):
+        '''test CIRCLE_OPTIONS bit 3 sizes the circle from the mount view and locks the mount POI'''
+        self.install_terrain_handlers_context()
+        self.setup_servo_mount()
+        self.set_parameters({
+            "MNT1_RC_RATE": 0,
+            "CIRCLE_OPTIONS": 8,
+            "CIRCLE_RADIUS_M": 50,
+            "CIRCLE_RATE": 3,  # slow, so vehicle lean does not disturb the servo gimbal
+        })
+        self.reboot_sitl()  # to handle MNT1_TYPE changing
+        self.wait_ready_to_arm()
+
+        alt = 20
+        self.takeoff(alt, mode='GUIDED')
+        self.set_rc(3, 1500)
+        self.set_rc(6, 1000)  # tilt mount down 45 degs
+        self.delay_sim_time(1, reason="mount to move")
+        mount_roll, mount_pitch, mount_yaw, _ = self.get_mount_roll_pitch_yaw_deg()
+        if abs(mount_pitch + 45) > 1:
+            raise NotAchievedException(f"Initial mount pitch {mount_pitch} not -45")
+
+        self.progress("Circle from mount view larger than CIRCLE_RADIUS_M must be refused")
+        self.set_parameter("CIRCLE_RADIUS_M", alt / 2)
+        self.context_collect('STATUSTEXT')
+        self.run_cmd_do_set_mode('CIRCLE', want_result=mavutil.mavlink.MAV_RESULT_FAILED)
+        self.wait_statustext("Circle: mount radius", check_context=True)
+        self.assert_mode('GUIDED')
+        self.set_parameter("CIRCLE_RADIUS_M", 50)
+
+        heading = self.get_heading()
+        center = self.offset_location_heading_distance(self.get_location(), heading, alt)
+
+        self.context_collect('STATUSTEXT')
+        self.change_mode('CIRCLE')
+        m = self.wait_statustext(r"Circle: radius ([0-9.]+)m from mount", regex=True, check_context=True)
+        radius = float(re.search(r"radius ([0-9.]+)m", m.text).group(1))
+        if abs(radius - alt) > 2:
+            raise NotAchievedException(f"Expected radius ~{alt}m got {radius}m")
+        self.wait_statustext("POI: tracking", check_context=True)
+
+        tstart = self.get_sim_time()
+        while self.get_sim_time_cached() - tstart < 30:
+            dist = self.get_distance(center, self.get_location())
+            if abs(dist - radius) > 1:
+                raise NotAchievedException(f"Distance to circle center {dist}m, expected {radius}m")
+            mount_roll, mount_pitch, mount_yaw, _ = self.get_mount_roll_pitch_yaw_deg()
+            if abs(mount_pitch + 45) > 2:
+                raise NotAchievedException(f"Mount pitch {mount_pitch} not tracking circle center")
+
+        self.change_mode('LOITER')
+        self.wait_statustext("POI: Cleared", check_context=True)
+        self.delay_sim_time(1, reason="mount to move")
+        mount_roll, mount_pitch, mount_yaw, _ = self.get_mount_roll_pitch_yaw_deg()
+        if abs(mount_pitch + 45) > 1 or abs(mount_yaw) > 1:
+            raise NotAchievedException(f"Mount did not revert to RC targeting (p={mount_pitch} y={mount_yaw})")
+
+        self.do_RTL()
+
     def MountSolo(self):
         '''test type=2, a "Solo" mount'''
         self.set_parameters({
@@ -23865,6 +23924,7 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             self.VisionPosition,
             self.Mount,
             self.MountPOIFromAuxFunction,
+            self.CircleMountPOI,
             self.MaxBotixI2CXL,
             self.FenceRelativeToOriginMinAltHomeAbove,
             self.FenceRelativeToAMSLMaxAlt,
